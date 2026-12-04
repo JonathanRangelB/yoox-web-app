@@ -35,9 +35,7 @@
               optionValue="value"
               [allowEmpty]="false"
               [ngModel]="filterMode()"
-              (ngModelChange)="
-                filterMode.set($event); selectedFilter.set(null)
-              " />
+              (ngModelChange)="filterMode.set($event); onFilterChange(null)" />
             <p-dropdown
               [options]="currentFilterList()"
               optionLabel="NOMBRE"
@@ -46,7 +44,7 @@
               filterBy="NOMBRE"
               [showClear]="true"
               [ngModel]="selectedFilter()"
-              (ngModelChange)="selectedFilter.set($event)"
+              (ngModelChange)="onFilterChange($event)"
               styleClass="w-18rem" />
             @if (selectedFilter()) {
               <p-button
@@ -79,8 +77,10 @@
                 [options]="dailyMetricOptions()"
                 optionLabel="label"
                 optionValue="value"
-                [ngModel]="selectedDailyMetric()"
-                (ngModelChange)="selectedDailyMetric.set($event)"
+                [ngModel]="
+                  showingFilteredTotal() ? 'filtered' : selectedDailyMetric()
+                "
+                (ngModelChange)="onDailyMetricChange($event)"
                 placeholder="Seleccionar fecha"
                 styleClass="w-14rem" />
             </div>

@@ -111,6 +111,7 @@ export class CollectionScheduleComponent implements OnInit {
   filterMenuOpen = signal<boolean>(false);
   exporting = signal<boolean>(false);
   selectedDailyMetric = signal<CollectionScheduleDailyMetrics | null>(null);
+  showingFilteredTotal = signal(false);
   editForm!: FormGroup;
 
   currentUser = getUserFromLocalStorage();
@@ -193,13 +194,48 @@ export class CollectionScheduleComponent implements OnInit {
   });
 
   dailyMetricOptions = computed(() => {
-    return (
+    const options: {
+      label: string;
+      value: CollectionScheduleDailyMetrics | 'filtered';
+    }[] =
       this.dashboardData()?.dailyMetrics?.map((m) => ({
         label: this.formatDailyMetricLabel(m.accounting_date),
         value: m,
-      })) ?? []
-    );
+      })) ?? [];
+    if (this.selectedFilter()) {
+      const filterLabel = {
+        gerencia: 'De la gerencia',
+        grupo: 'del Grupo',
+        agente: 'del Agente',
+      }[this.filterMode()];
+      options.unshift({ label: `Total ${filterLabel}`, value: 'filtered' });
+    }
+    return options;
   });
+
+  filteredTotals = computed(() =>
+    this.displayedData().reduce(
+      (totals, record) => ({
+        captured_accounts:
+          totals.captured_accounts + (record.captured_account ? 1 : 0),
+        total_budget:
+          totals.total_budget +
+          (record.authorized_amount > 0
+            ? record.authorized_amount - (record.discount_amount || 0)
+            : 0),
+        totalReal_investment:
+          totals.totalReal_investment +
+          (record.captured_account === 1 ? record.real_inversion || 0 : 0),
+      }),
+      { captured_accounts: 0, total_budget: 0, totalReal_investment: 0 }
+    )
+  );
+
+  selectedTotals = computed(() =>
+    this.showingFilteredTotal()
+      ? this.filteredTotals()
+      : this.selectedDailyMetric()
+  );
 
   readonly MIN_AUTHORIZED_AMOUNT = 1000;
 
@@ -471,11 +507,13 @@ export class CollectionScheduleComponent implements OnInit {
   ];
 
   totalCapturedAccounts = computed(
-    () => this.selectedDailyMetric()?.captured_accounts ?? 0
+    () => this.selectedTotals()?.captured_accounts ?? 0
   );
-  totalBudget = computed(() => this.selectedDailyMetric()?.total_budget ?? 0);
+  totalBudget = computed(() =>
+    Math.abs(this.selectedTotals()?.total_budget ?? 0)
+  );
   totalRealInversion = computed(
-    () => this.selectedDailyMetric()?.totalReal_investment ?? 0
+    () => this.selectedTotals()?.totalReal_investment ?? 0
   );
 
   ngOnInit(): void {
@@ -498,6 +536,7 @@ export class CollectionScheduleComponent implements OnInit {
     this.#service.getCollectionSchedule(payload).subscribe({
       next: (dashboard) => {
         this.selectedFilter.set(null);
+        this.showingFilteredTotal.set(false);
         this.tableRef()?.reset();
         this.dashboardData.set(dashboard);
         this.scheduleData.set(dashboard.records);
@@ -580,7 +619,19 @@ export class CollectionScheduleComponent implements OnInit {
 
   resetFilter(): void {
     this.filterMode.set('gerencia');
-    this.selectedFilter.set(null);
+    this.onFilterChange(null);
+  }
+
+  onFilterChange(filter: FilterOption | null): void {
+    this.selectedFilter.set(filter);
+    this.showingFilteredTotal.set(!!filter);
+  }
+
+  onDailyMetricChange(
+    metric: CollectionScheduleDailyMetrics | 'filtered' | null
+  ): void {
+    this.showingFilteredTotal.set(metric === 'filtered');
+    if (metric !== 'filtered') this.selectedDailyMetric.set(metric);
   }
 
   onRowSelect(record: CollectionsPlanner): void {
@@ -682,7 +733,6 @@ export class CollectionScheduleComponent implements OnInit {
                     : item
                 )
               );
-              this.recalculateDailyMetrics();
               this.selectedRecord.set(null);
               this.saving.set(false);
               this.#messageService.add({
@@ -706,52 +756,6 @@ export class CollectionScheduleComponent implements OnInit {
           });
       },
     });
-  }
-
-  private recalculateDailyMetrics(): void {
-    const dashboard = this.dashboardData();
-    if (!dashboard) return;
-
-    const records = this.scheduleData();
-    const updatedMetrics = (dashboard.dailyMetrics ?? []).map((metric) => {
-      const metricDate = metric.accounting_date;
-      const dayRecords = records.filter((r) =>
-        this.isSameDate(r.loan_request_utc_date, metricDate)
-      );
-
-      const captured_accounts = dayRecords.filter(
-        (r) => !!r.captured_account
-      ).length;
-      const total_budget = dayRecords.reduce(
-        (sum, r) =>
-          sum + ((r.authorized_amount || 0) - (r.discount_amount || 0)),
-        0
-      );
-      const totalReal_investment = dayRecords
-        .filter((r) => r.captured_account === 1)
-        .reduce((sum, r) => sum + (r.real_inversion || 0), 0);
-
-      return {
-        ...metric,
-        captured_accounts,
-        total_budget,
-        totalReal_investment,
-      };
-    });
-
-    this.dashboardData.update((d) =>
-      d ? { ...d, dailyMetrics: updatedMetrics } : null
-    );
-
-    const currentSelected = this.selectedDailyMetric();
-    if (currentSelected) {
-      const refreshed = updatedMetrics.find((m) =>
-        this.isSameDate(m.accounting_date, currentSelected.accounting_date)
-      );
-      if (refreshed) {
-        this.selectedDailyMetric.set(refreshed);
-      }
-    }
   }
 
   private isSameDate(
