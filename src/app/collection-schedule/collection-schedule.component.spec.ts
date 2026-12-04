@@ -735,22 +735,84 @@ describe('CollectionScheduleComponent', () => {
     }
   });
 
-  it('recalculates summary totals using UTC days and preserves the selection', fakeAsync(() => {
+  it('shows totals for each filter while retaining the backend date options', () => {
+    const metric = {
+      ...makeMetric('2026-10-20T00:00:00Z'),
+      total_budget: 12345,
+    };
+    const otherMetric = {
+      ...makeMetric('2026-10-21T00:00:00Z'),
+      total_budget: 6789,
+    };
+    const records = [
+      makeRecord({ captured_account: 1, real_inversion: 1200 }),
+      makeRecord({
+        loan_request_id: 2,
+        collection_id_agent: 2,
+        group_id: 2,
+        management_id: null,
+        authorized_amount: 3000,
+        discount_amount: 200,
+      }),
+    ];
+    service.getCollectionSchedule.and.returnValue(
+      of({ records, dailyMetrics: [metric, otherMetric] })
+    );
+    component.loadData();
+    for (const [mode, id, expected] of [
+      ['gerencia', -1, 2800],
+      ['grupo', 1, 1900],
+      ['agente', 1, 1900],
+    ] as const) {
+      component.filterMode.set(mode);
+      component.onFilterChange({ ID: id, NOMBRE: 'Filtro' });
+      expect(component.showingFilteredTotal()).toBeTrue();
+      expect(component.totalBudget()).toBe(expected);
+      expect(component.totalCapturedAccounts()).toBe(id === -1 ? 0 : 1);
+      expect(component.totalRealInversion()).toBe(id === -1 ? 0 : 1200);
+      expect(
+        component.dailyMetricOptions().map((option) => option.value)
+      ).toEqual(['filtered', metric, otherMetric]);
+    }
+    component.onDailyMetricChange(otherMetric);
+    expect(component.totalBudget()).toBe(6789);
+    component.onDailyMetricChange('filtered');
+    expect(component.totalBudget()).toBe(1900);
+    component.onFilterChange(null);
+    expect(component.totalBudget()).toBe(6789);
+    expect(
+      component.dailyMetricOptions().map((option) => option.value)
+    ).toEqual([metric, otherMetric]);
+    component.onFilterChange({ ID: 1, NOMBRE: 'Filtro' });
+    component.loadData();
+    expect(component.selectedFilter()).toBeNull();
+    expect(component.showingFilteredTotal()).toBeFalse();
+    expect([12345, 6789]).toContain(component.totalBudget());
+  });
+
+  it('updates the active filtered total after a successful save without overwriting backend totals', fakeAsync(() => {
     const record = makeRecord();
-    const metric = makeMetric('2026-10-20T00:00:00Z');
+    const metric = {
+      ...makeMetric('2026-10-20T00:00:00Z'),
+      total_budget: 12345,
+    };
     service.getCollectionSchedule.and.returnValue(
       of({ records: [record], dailyMetrics: [metric] })
     );
     component.loadData();
-    service.updateRecord.and.returnValue(of(record));
+    component.filterMode.set('agente');
+    component.onFilterChange({ ID: 1, NOMBRE: 'Agente' });
+    service.updateRecord.and.returnValue(
+      of(makeRecord({ authorized_amount: 4000, discount_amount: 200 }))
+    );
     component.onRowSelect(record);
     tick(100);
     component.confirmSave();
     confirmation.calls.mostRecent().args[0].accept?.();
 
-    expect(component.selectedDailyMetric()).toEqual({
-      ...metric,
-      total_budget: 1900,
-    });
+    expect(component.selectedFilter()?.ID).toBe(1);
+    expect(component.totalBudget()).toBe(3800);
+    component.resetFilter();
+    expect(component.totalBudget()).toBe(12345);
   }));
 });
